@@ -201,3 +201,95 @@ single-NPU and multi-NPU model sharding configurations:
 
 - Hanting Chen et al., *Pangu Embedded: An Efficient Dual-System LLM Reasoner
   with Metacognition*, arXiv:2505.22375, 2025.
+
+## AI Technical Disclosure (Methodology, Data Governance & Limitations)
+
+This section summarizes the AI working principle, data provenance/usage, and
+technical boundaries of HLSClaw for project delivery and review.
+
+### 1. AI Working Principle
+
+- **Dataset, Knowledge Base, and Benchmark Construction:** HLSClaw is an
+  **inference-only** agentic optimization framework and does **not** train or
+  fine-tune AI model weights. Instead, it combines:
+  1. an offline **KG-RAG knowledge library** constructed by parsing public AMD
+     Vitis HLS vendor documentation (using MinerU) into a graph-structured
+     retrieval store;
+  2. a curated **rewrite template library** of 100+ public HLS C/C++
+     optimization patterns categorized by bottleneck type, complemented by a
+     local self-updating lesson memory (`skills/rewrite/references/`); and
+  3. **public academic HLS evaluation benchmarks** (12 kernels from CHStone,
+     PolyBench, MachSuite, and Rosetta, plus the 2 motivation kernels in
+     `motivations/`).
+- **Algorithm Selection:** HLSClaw uses a LangGraph-based closed-loop skill
+  orchestrator (`langgraph_agent.py`) with three-layer context engineering
+  (`Top States`, `ScratchPad`, `Artifacts`). It selects graph-structured
+  retrieval (`kg-rag`) over flat retrieval for bottleneck-to-strategy
+  reasoning, pairs LLM source restructuring (`rewrite`) with automated
+  differential C simulation (`csim-verification`), and performs three-stage
+  constraint-first, goal-aware Pragma DSE (`pragma-dse`: single-site sweep,
+  beam expansion with rank-based Boltzmann sampling, and conflict-free
+  multi-site search).
+- **Data Testing and Validation:** Every rewritten candidate is validated
+  against the original kernel via differential Vitis C-simulation using
+  identical deterministic fixed-seed inputs (`seed=1`, `trials=8`; exact match
+  for integer/fixed-point outputs, `atol=1e-5` / `rtol=1e-5` for floating-point
+  outputs). Passing candidates are evaluated by AMD Vitis HLS 2025.2 synthesis
+  (targeting AMD U250 at 200 MHz / 5 ns clock period) for cycle latency, timing
+  slack, and weighted normalized resource utilization (`ResourceScore`).
+
+### 2. Data Provenance, Compliance, and Usage
+
+- **Compliance & Non-Export:** All evaluation benchmarks, rewrite templates,
+  and vendor documentation are publicly available resources used in compliance
+  with applicable laws and licenses. No proprietary or Huawei-internal datasets
+  are exported or used.
+- **Collection Scope, Period, Method, Precision, Responsibility, and Integrity:**
+  - *Scope:* Public C/C++ HLS benchmark kernels, public AMD Vitis HLS
+    documentation, and public HLS code templates.
+  - *Collection period:* Assembled during the HLSClaw development cycle
+    (2025–2026) from fixed public releases.
+  - *Collection method:* Automated document parsing (MinerU) and manual
+    curation from public repositories.
+  - *Precision & verification:* Deterministic C-sim checks (`atol=1e-5`,
+    `rtol=1e-5`), Vitis HLS 2025.2 synthesis reports, and BF16 precision for
+    open-source Ascend NPU inference.
+  - *Responsible maintainers:* HLSClaw project authors (HKUST ECE, Prof. Wei
+    Zhang's research group).
+  - *Authenticity & closed-set reproducibility:* Benchmark sources and
+    knowledge libraries are preserved untampered in versioned repositories;
+    each run archives its input code, generated candidates, synthesis reports,
+    and full logs under `runs/`.
+- **Model Usage Mode:** Pre-trained LLMs (including locally served
+  `openPangu-Embedded-7B` and `Qwen2.5`) are used strictly for **inference**.
+  No model training or fine-tuning is performed, so training-dataset retention,
+  intermediate training-state registration, and training-process logging do not
+  apply.
+
+### 3. AI Technical Scope, Limitations, and Runtime Data Requirements
+
+- **Intended Purpose:** Automated C/C++ source-to-source restructuring and
+  pragma directive search for FPGA High-Level Synthesis (HLS) optimization.
+- **Technical Limitations:**
+  - LLM-generated rewrites may introduce functional errors or timing
+    violations. Differential Vitis C-sim and synthesis gating reject invalid
+    candidates, but differential testing coverage is bounded by generated fuzz
+    inputs and configured numerical tolerances rather than formal equivalence
+    proof.
+  - Achievable speedup and timing closure depend on kernel structure, DSE
+    budget, Vitis HLS version, and base model capability. Smaller open-source
+    7B models (e.g., `openPangu-Embedded-7B`, `Qwen2.5-7B-Instruct`) yield
+    lower overall speedups than larger commercial models and may occasionally
+    produce negative timing slack (e.g., `-0.30 ns` on `Atax` for
+    `openPangu-7B`).
+  - Outputs are intended for HLS design exploration and require standard
+    downstream RTL simulation and Vivado implementation sign-off before
+    production deployment.
+- **Runtime Data Requirements:**
+  - A valid, C-simulatable C/C++ kernel source file (`--code`) and top-level
+    function name (`--top`).
+  - A valid JSON requirement file (`--req`, e.g., `requirement.json`)
+    specifying `target_device`, `clock_frequency_mhz`, and
+    `target_optimization`.
+  - AMD Vitis HLS available in `PATH` and valid LLM API credentials or a
+    reachable OpenAI-compatible inference endpoint.
